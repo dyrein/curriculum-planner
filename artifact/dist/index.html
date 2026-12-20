@@ -350,7 +350,8 @@ if (typeof module !== 'undefined') module.exports = { hwpxBytes: hwpxBytes, hwpx
 (function(){
 var SERVER = 'Google Sheets', PLAN = '진도표', DAY = '계기교육', APP = '앱설정', BASE = '기본시간표', HOURS = '연간시수', CHUNK = 250, memId = null;
 var STD_ID = '1Ex_GuEtodBpyFrbGx8tLRipjhqX9rRp0yqly_kyMqvA'; // 2022 개정 성취기준 시트(읽기만)
-function getId(){ try { return localStorage.getItem('cc.sheetId') || memId; } catch (e) { return memId; } }
+var DEFAULT_ID = window.CC_DEFAULT_SHEET || null; // 공개판: 연결한 시트가 없으면 이 시트(build.py 둘째 인자)
+function getId(){ try { return localStorage.getItem('cc.sheetId') || memId || DEFAULT_ID; } catch (e) { return memId || DEFAULT_ID; } }
 function setId(v){ memId = v; try { if (v) localStorage.setItem('cc.sheetId', v); else localStorage.removeItem('cc.sheetId'); } catch (e) {} }
 var ERR = { needs_reauth: '구글 시트 커넥터의 로그인이 만료됐습니다. claude.ai 설정의 커넥터에서 다시 연결해 주세요.', server_not_connected: '구글 시트 커넥터가 연결되어 있지 않습니다. claude.ai 설정의 커넥터에서 Google Sheets를 연결해 주세요.',
   not_in_manifest: '이 아티팩트에서 구글 시트 사용을 허용하지 않았습니다. 다시 시도하면 허용 창이 뜹니다.', approval_required: '구글 시트 사용 승인이 필요합니다. 다시 시도해 승인해 주세요.', blocked_by_policy: '이 계정에서는 이 구글 시트 기능을 쓸 수 없습니다.',

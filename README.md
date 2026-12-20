@@ -76,7 +76,7 @@
 | 파일 | 하는 일 |
 | --- | --- |
 | `artifact/backend.html` | `Code.gs` 대신 구글 시트·드라이브 커넥터로 읽고 쓰며 `google.script.run`을 흉내 냄. 예시 자료(지어낸 6학년 2학기)도 여기 있음 |
-| `artifact/build.py` | 파일들을 한 장짜리 `index.html`로 합침. `python3 artifact/build.py artifact/dist` |
+| `artifact/build.py` | 파일들을 한 장짜리 `index.html`로 합침. `python3 artifact/build.py artifact/dist`. 둘째 인자로 시트 ID를 주면 연결한 시트가 없을 때 그 시트를 읽음(공개 데모판) |
 | `artifact/dist/index.html` | 합친 결과(아티팩트에 올리는 파일) |
 
 다른 점:
