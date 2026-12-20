@@ -49,3 +49,18 @@
 성취기준 목록은 "2022 개정 교육과정 1~6학년 성취기준 DB" 시트(`Code.gs`의 `STD_ID`)에서 읽기만 합니다.
 
 그 밖의 열과 탭은 건드리지 않습니다. 저장하려는 행의 과목이나 학습주제가 앱이 읽은 뒤에 바뀌었으면 아무것도 쓰지 않고 알려 줍니다.
+
+# 아티팩트판
+
+같은 화면을 Claude 아티팩트로도 돌릴 수 있습니다. 고치는 동안 확인하기 쉬워서 이 판으로 먼저 고친 뒤 앱스 스크립트판으로 옮깁니다. `engine.html`, `hwpx.html`, `app.html`은 두 판이 같은 파일을 씁니다.
+
+| 파일 | 하는 일 |
+| --- | --- |
+| `artifact/backend.html` | `Code.gs` 대신 구글 시트·드라이브 커넥터로 읽고 쓰며 `google.script.run`을 흉내 냄. 예시 자료(지어낸 6학년 2학기)도 여기 있음 |
+| `artifact/build.py` | 파일들을 한 장짜리 `index.html`로 합침. `python3 artifact/build.py artifact/dist` |
+| `artifact/dist/index.html` | 합친 결과(아티팩트에 올리는 파일) |
+
+다른 점:
+- hwpx 단추는 내려받기 대신 구글 드라이브의 시트와 같은 폴더에 저장합니다(아티팩트 내려받기가 hwpx 확장자를 받지 않음).
+- `confirm()` 대신 화면 안의 확인 창을 씁니다.
+- 아티팩트에 선언할 기능: downloads, mcp(Google Sheets: get_spreadsheet, get_values, update_values, update_spreadsheet / Google Drive: get_file_metadata, create_file).

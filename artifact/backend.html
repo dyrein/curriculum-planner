@@ -1,0 +1,170 @@
+<script>
+// 아티팩트 전용. Code.gs가 하는 일을 구글 시트 커넥터로 하고, google.script.run을 흉내 낸다.
+// 앱스 스크립트로 옮길 때 이 파일은 쓰지 않는다(Code.gs가 대신한다).
+(function(){
+var SERVER = 'Google Sheets', PLAN = '진도표', DAY = '계기교육', APP = '앱설정', BASE = '기본시간표', HOURS = '연간시수', CHUNK = 250, memId = null;
+var STD_ID = '1Ex_GuEtodBpyFrbGx8tLRipjhqX9rRp0yqly_kyMqvA'; // 2022 개정 성취기준 시트(읽기만)
+function getId(){ try { return localStorage.getItem('cc.sheetId') || memId; } catch (e) { return memId; } }
+function setId(v){ memId = v; try { if (v) localStorage.setItem('cc.sheetId', v); else localStorage.removeItem('cc.sheetId'); } catch (e) {} }
+var ERR = { needs_reauth: '구글 시트 커넥터의 로그인이 만료됐습니다. claude.ai 설정의 커넥터에서 다시 연결해 주세요.', server_not_connected: '구글 시트 커넥터가 연결되어 있지 않습니다. claude.ai 설정의 커넥터에서 Google Sheets를 연결해 주세요.',
+  not_in_manifest: '이 아티팩트에서 구글 시트 사용을 허용하지 않았습니다. 다시 시도하면 허용 창이 뜹니다.', approval_required: '구글 시트 사용 승인이 필요합니다. 다시 시도해 승인해 주세요.', blocked_by_policy: '이 계정에서는 이 구글 시트 기능을 쓸 수 없습니다.',
+  response_too_large: '시트에서 받은 자료가 너무 큽니다.', server_unavailable: '구글 시트가 잠시 응답하지 않습니다. 조금 뒤 다시 시도해 주세요.', selection_required: '같은 이름의 커넥터가 여러 개입니다. 하나를 골라 주세요.' };
+var mcpP = null;
+function call(tool, input, server){
+  server = server || SERVER;
+  var who = function(t){ return server === SERVER ? t : t.replace(/구글 시트/g, '구글 드라이브').replace(/Google Sheets/g, server); };
+  mcpP = mcpP || (window.claude ? claude.use('mcp') : Promise.resolve(null));
+  return mcpP.then(function(m){
+    if (!m) throw { message: who('이 화면에서는 구글 시트 연결을 쓸 수 없습니다. claude.ai에서 이 아티팩트를 열어 주세요.') };
+    return m.callTool(server, tool, input, { cache: false });
+  }).then(function(r){ var p = r.payload; if (typeof p === 'string') try { p = JSON.parse(p); } catch (e) {} return p || {}; },
+    function(e){ throw new Error(who(ERR[e.code] || (e.code === 'tool_error' ? '구글 시트가 요청을 거절했습니다: ' : '') + (e.message || e.code || '알 수 없는 오류'))); });
+}
+function q(tab){ return "'" + tab.replace(/'/g, "''") + "'"; }
+function colL(i){ var s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; }
+function norm(v){ return String(v == null ? '' : v).replace(/\s/g, ''); }
+function values(id, range){ return call('get_values', { spreadsheetId: id, range: range }).then(function(p){ return (p.values || (p.content && p.content.values) || []); }); }
+function write(id, range, vals){ return call('update_values', { spreadsheetId: id, range: range, values: vals }); }
+function meta(id){ return call('get_spreadsheet', { spreadsheetId: id, fields: ['properties.title', 'sheets.properties'] }).then(function(p){
+  var c = p.content || p, tabs = {}; (c.sheets || []).forEach(function(s){ tabs[s.properties.title] = s.properties; });
+  return { title: (c.properties || {}).title || '시트', tabs: tabs }; }); }
+function head(top){
+  var want = { 학기: /^학기$/, 주: /^주$/, 과목: /^과목$/, 날짜: /^날짜$/, 교시: /^교시$/, 담당: /^담당$/, 대단원: /^대단원/, 단원명: /^단원명/, 차시: /^차시$/, 평가: /^평가$/, 학습주제: /^학습주제$/, 쪽수: /^쪽수$/, 고정: /^고정$/, 성취기준: /성취기준$/ };
+  for (var r = 0; r < top.length; r++) { var col = {};
+    top[r].forEach(function(v, c){ var n = norm(v); for (var k in want) if (col[k] === undefined && want[k].test(n)) col[k] = c; });
+    if (col.과목 !== undefined && col.날짜 !== undefined && col.교시 !== undefined) return { row: r + 1, col: col, top: top, width: top[r].length }; }
+  throw new Error('진도표 탭에서 과목·날짜·교시 머리글을 찾지 못했습니다.');
+}
+function pad2(n){ return (n < 10 ? '0' : '') + n; }
+// 시트에 보이는 글자("3/5(목)", "2026-03-05")를 날짜로. 연도가 없으면 3월~12월은 year, 1~2월은 다음 해.
+function parseDate(t, year){
+  t = String(t == null ? '' : t).trim();
+  var m = t.match(/^(\d{4})\s*[-.\/]\s*(\d{1,2})\s*[-.\/]\s*(\d{1,2})/); if (m) return m[1] + '-' + pad2(+m[2]) + '-' + pad2(+m[3]);
+  m = t.match(/^(\d{1,2})\s*[\/.월]\s*(\d{1,2})/); if (!m || +m[1] > 12 || +m[2] > 31) return '';
+  return (+m[1] >= 3 ? year : year + 1) + '-' + pad2(+m[1]) + '-' + pad2(+m[2]);
+}
+function seq(list, fn){ return list.reduce(function(p, x){ return p.then(function(acc){ return fn(x).then(function(v){ acc.push(v); return acc; }); }); }, Promise.resolve([])); }
+
+function loadState(){
+  var id = getId(); if (!id) return Promise.resolve({ connected: false });
+  return meta(id).then(function(mt){
+    var pl = mt.tabs[PLAN]; if (!pl) throw new Error('이 시트에는 "' + PLAN + '" 탭이 없습니다.');
+    var rows = pl.gridProperties.rowCount, cols = pl.gridProperties.columnCount;
+    return Promise.all([values(id, q(PLAN) + '!A1:' + colL(cols - 1) + '10'), mt.tabs[DAY] ? values(id, q(DAY) + '!A1:E' + mt.tabs[DAY].gridProperties.rowCount) : [],
+      mt.tabs[APP] ? values(id, q(APP) + '!A1:B60') : [], mt.tabs[BASE] ? values(id, q(BASE) + '!B2:F9') : [], mt.tabs[HOURS] ? values(id, q(HOURS) + '!A1:Z3') : []]).then(function(a){
+      var h = head(a[0]), c = h.col, last = Math.max.apply(null, Object.keys(c).map(function(k){ return c[k]; })), starts = [];
+      for (var r = h.row + 1; r <= rows; r += CHUNK) starts.push(r);
+      return seq(starts, function(r){ return values(id, q(PLAN) + '!A' + r + ':' + colL(last) + Math.min(rows, r + CHUNK - 1)).then(function(v){ return { r: r, v: v }; }); }).then(function(chunks){
+        var dv = a[1], dh = (dv[0] || []).map(norm), cd = dh.indexOf('날짜'), cn = dh.indexOf('기념일'), chh = dh.indexOf('휴업일'), days = [];
+        var year = +((mt.title.match(/20\d\d/) || [])[0] || new Date().getFullYear());
+        if (cd >= 0) { var first = String((dv[1] || [])[cd] || '').match(/^(20\d\d)/); if (first) year = +first[1] - (+String(dv[1][cd]).slice(5, 7) < 3 ? 1 : 0); }
+        if (cd >= 0) dv.slice(1).forEach(function(row){ var d = parseDate(row[cd], year), nm = cn >= 0 ? String(row[cn] || '') : '', hol = chh >= 0 && String(row[chh]).toUpperCase() === 'TRUE'; if (d && (nm || hol)) days.push([d, nm, hol]); });
+        var lessons = [], get = function(row, k){ return c[k] === undefined || row[c[k]] == null ? '' : String(row[c[k]]); };
+        chunks.forEach(function(ch){ ch.v.forEach(function(row, i){
+          if (!row[c.과목]) return;
+          var d = parseDate(row[c.날짜], year);
+          lessons.push([ch.r + i, Number(get(row, '학기')) || 1, String(row[c.과목]), d, d ? Number(row[c.교시]) || 0 : 0, get(row, '담당'), get(row, '대단원'), get(row, '단원명'), get(row, '차시'), get(row, '학습주제'), get(row, '쪽수'), get(row, '평가'), get(row, '고정').toUpperCase() === 'TRUE', get(row, '성취기준')]);
+        }); });
+        var baseHours = null;
+        h.top.slice(0, h.row - 1).forEach(function(row, r){ var at = row.map(norm).indexOf('기준'); if (at < 0 || r === 0) return;
+          var m = {}; h.top[r - 1].forEach(function(v, i){ if (i > at && norm(v).length === 1) m[norm(v)] = Number(row[i]) || 0; }); baseHours = { sem: Number(h.top[r - 1][0]) || 0, map: m }; });
+        var cfg = {}; a[2].forEach(function(r){ if (r[0]) try { cfg[r[0]] = JSON.parse(r[1]); } catch (e) {} });
+        var base = {}; a[3].forEach(function(r, p){ r.forEach(function(v, d){ if (v) base[d + '-' + (p + 1)] = String(v).charAt(0) + (String(v).indexOf('전') > 0 ? '전' : ''); }); });
+        var hours = null, hv = a[4];
+        if (hv.length >= 3) { hours = { 1: {}, 2: {} }; hv[0].forEach(function(name, i){ var k = String(name || '').charAt(0); if (i > 0 && k && k !== '계') { hours[1][k] = Number(hv[1][i]) || 0; hours[2][k] = Number(hv[2][i]) || 0; } }); }
+        var colsOut = {}; for (var k in c) colsOut[k] = colL(c[k]);
+        return { connected: true, name: mt.title, url: 'https://docs.google.com/spreadsheets/d/' + id + '/edit', cols: colsOut, headRow: h.row,
+          tabs: { 진도표: true, 계기교육: !!mt.tabs[DAY], 기본시간표: !!mt.tabs[BASE], 연간시수: !!mt.tabs[HOURS], 앱설정: !!mt.tabs[APP] }, lessons: lessons, baseHours: baseHours, hours: hours, days: days, cfg: cfg, base: base };
+      });
+    });
+  });
+}
+function connectSheet(url){
+  var m = String(url).match(/\/d\/([A-Za-z0-9_-]{20,})/) || String(url).match(/^([A-Za-z0-9_-]{30,})$/);
+  if (!m) return Promise.reject(new Error('구글 시트 주소가 아닙니다.'));
+  var old = getId(); setId(m[1]);
+  return loadState().catch(function(e){ setId(old); throw e; });
+}
+function ensureTab(id, mt, name){ return mt.tabs[name] ? Promise.resolve() : call('update_spreadsheet', { spreadsheetId: id, requests: [{ addSheet: { properties: { title: name } } }] }); }
+function runs(items){ items.sort(function(a, b){ return a[0] - b[0]; }); var out = [];
+  for (var i = 0; i < items.length;) { var j = i; while (j + 1 < items.length && items[j + 1][0] === items[j][0] + 1) j++; out.push({ r: items[i][0], v: items.slice(i, j + 1).map(function(x){ return [x[1]]; }) }); i = j + 1; }
+  return out; }
+function saveAll(p){
+  var id = getId(); if (!id) return Promise.reject(new Error('연결된 시트가 없습니다. 예시 자료는 저장되지 않습니다.'));
+  var ch = p.changes || [];
+  return meta(id).then(function(mt){
+    var pl = mt.tabs[PLAN], rows = pl.gridProperties.rowCount, cols = pl.gridProperties.columnCount, step = Promise.resolve();
+    if (ch.length) step = values(id, q(PLAN) + '!A1:' + colL(cols - 1) + '10').then(function(top){
+      var h = head(top), c = h.col, colVals = function(k){ return c[k] === undefined ? Promise.resolve(null) : values(id, q(PLAN) + '!' + colL(c[k]) + (h.row + 1) + ':' + colL(c[k]) + rows); };
+      return Promise.all([colVals('과목'), colVals('학습주제')]).then(function(a){
+        ch.forEach(function(x){ var i = x.r - h.row - 1, cell = function(v){ return v && v[i] && v[i][0] != null ? String(v[i][0]) : ''; };
+          if (cell(a[0]) + '|' + cell(a[1]) !== x.sig) throw new Error('시트의 ' + x.r + '행이 앱이 읽은 뒤에 바뀌었습니다. 설정의 시트 연결에서 "다시 읽기"를 누른 뒤 다시 해 주세요. 시트에는 아무것도 쓰지 않았습니다.'); });
+        var has = function(k){ return function(x){ return x[k] !== undefined; }; }, jobs = [];
+        var add = function(k, items){ runs(items).forEach(function(r){ jobs.push({ range: q(PLAN) + '!' + colL(c[k]) + r.r + ':' + colL(c[k]) + (r.r + r.v.length - 1), v: r.v }); }); };
+        var evs = ch.filter(has('ev')), pins = ch.filter(has('pin')), stds = ch.filter(has('std')), pre = Promise.resolve();
+        if (evs.length && c.평가 === undefined) throw new Error('진도표 탭에 "평가" 열이 없습니다.');
+        if (stds.length && c.성취기준 === undefined) throw new Error('진도표 탭에 "핵심성취기준" 열이 없습니다.');
+        if (pins.length && c.고정 === undefined) { c.고정 = h.width;
+          if (c.고정 + 1 > cols) pre = call('update_spreadsheet', { spreadsheetId: id, requests: [{ appendDimension: { sheetId: pl.sheetId, dimension: 'COLUMNS', length: 1 } }] });
+          pre = pre.then(function(){ return write(id, q(PLAN) + '!' + colL(c.고정) + h.row, [['고정']]); }); }
+        add('날짜', ch.filter(has('d')).map(function(x){ return [x.r, x.d]; })); add('교시', ch.filter(has('p')).map(function(x){ return [x.r, x.p || '']; }));
+        if (evs.length) add('평가', evs.map(function(x){ return [x.r, x.ev]; }));
+        if (stds.length) add('성취기준', stds.map(function(x){ return [x.r, x.std]; }));
+        add('학습주제', ch.filter(has('title')).map(function(x){ return [x.r, x.title]; }));
+        return pre.then(function(){ if (pins.length) add('고정', pins.map(function(x){ return [x.r, x.pin ? true : '']; })); return seq(jobs, function(j){ return write(id, j.range, j.v); }); });
+      });
+    });
+    if (p.cfg) step = step.then(function(){ return ensureTab(id, mt, APP); }).then(function(){ return mt.tabs[APP] ? values(id, q(APP) + '!A1:B60') : []; }).then(function(cur){
+      var keys = cur.map(function(r){ return r[0]; }), out = cur.map(function(r){ return [r[0] || '', r[1] || '']; });
+      for (var k in p.cfg) { var at = keys.indexOf(k); if (at < 0) { keys.push(k); out.push([k, '']); at = keys.length - 1; } out[at][1] = JSON.stringify(p.cfg[k]); }
+      return write(id, q(APP) + '!A1:B' + out.length, out); });
+    if (p.base) step = step.then(function(){ return ensureTab(id, mt, BASE); }).then(function(){
+      var grid = [['교시', '월', '화', '수', '목', '금']];
+      for (var per = 1; per <= 8; per++) { var row = [per]; for (var d = 0; d < 5; d++) row.push(p.base[d + '-' + per] || ''); grid.push(row); }
+      return write(id, q(BASE) + '!A1:F9', grid); });
+    if (p.hours) step = step.then(function(){
+      var nn = p.hours.names.length, end = colL(nn), sum = function(r){ return '=SUM(B' + r + ':' + end + r + ')'; };
+      if (!mt.tabs[HOURS]) return ensureTab(id, mt, HOURS).then(function(){ return write(id, q(HOURS) + '!A1:' + colL(nn + 1) + '4', [['학기'].concat(p.hours.names, ['계']), ['1학기'].concat(p.hours.rows[0], [sum(2)]), ['2학기'].concat(p.hours.rows[1], [sum(3)]),
+        ['연간'].concat(p.hours.names.map(function(x, i){ var L = colL(i + 1); return '=' + L + '2+' + L + '3'; }), [sum(4)])]); });
+      return values(id, q(HOURS) + '!A1:Z1').then(function(hd){ var keys = p.hours.names.map(function(x){ return x.charAt(0); }), items = [];
+        (hd[0] || []).forEach(function(name, i){ var at = keys.indexOf(String(name || '').charAt(0)); if (i > 0 && at >= 0) items.push([i, at]); });
+        return seq(runs(items), function(r){ var cols = r.v.map(function(x){ return x[0]; }); return write(id, q(HOURS) + '!' + colL(r.r) + '2:' + colL(r.r + cols.length - 1) + '3', [0, 1].map(function(sem){ return cols.map(function(at){ return p.hours.rows[sem][at]; }); })); }); });
+    });
+    return step.then(function(){ var n = new Date(); return pad2(n.getHours()) + ':' + pad2(n.getMinutes()); });
+  });
+}
+function disconnectSheet(){ setId(null); return Promise.resolve({ connected: false }); }
+// 성취기준 시트에서 한 과목 탭을 그대로 읽어 준다.
+function loadStandards(name){ return values(STD_ID, q(name) + '!A1:H400'); }
+// 한글 파일을 구글 드라이브에 .hwpx로 바로 저장한다(아티팩트에서는 .hwpx 내려받기가 막혀 있어서).
+// 연결한 시트와 같은 폴더에 넣고, 그 폴더에 쓸 수 없으면 내 드라이브 맨 위에 넣는다.
+var DRIVE = 'Google Drive';
+function saveHwpxToDrive(title, b64){
+  var id = getId(), file = { title: title, base64Content: b64, contentMimeType: 'application/hwp+zip', disableConversionToGoogleType: true };
+  var make = function(parent){ return call('create_file', parent ? Object.assign({ parentId: parent }, file) : file, DRIVE); };
+  return (id ? call('get_file_metadata', { fileId: id, excludeContentSnippets: true }, DRIVE).then(function(m){ return m.parentId; }, function(){ return null; }) : Promise.resolve(null))
+    .then(function(parent){ return parent ? make(parent).catch(function(){ return make(null); }) : make(null); })
+    .then(function(f){ return { title: f.title || title, url: f.viewUrl || f.webViewLink || f.alternateLink || '' }; });
+}
+window.HAS_DRIVE = true;
+var API = { loadState: loadState, connectSheet: connectSheet, saveAll: saveAll, disconnectSheet: disconnectSheet, loadStandards: loadStandards, saveHwpxToDrive: saveHwpxToDrive };
+window.BACKEND = API; // 테스트용
+window.google = { script: {} };
+Object.defineProperty(window.google.script, 'run', { get: function(){
+  var ok = function(){}, ng = function(){}, o = { withSuccessHandler: function(f){ ok = f; return o; }, withFailureHandler: function(f){ ng = f; return o; } };
+  Object.keys(API).forEach(function(k){ o[k] = function(){ API[k].apply(null, arguments).then(function(v){ ok(v); }, function(e){ ng(e); }); }; });
+  return o; } });
+
+// 예시 자료(지어낸 것): 2학기 19주, 기본시간표대로 한 칸에 한 차시
+var T = ['과도국국사사', '수영미미국국', '체국국영음', '국자사사수체', '과수영실실체'], NM = {국:'국어',사:'사회',도:'도덕',수:'수학',과:'과학',실:'실과',체:'체육',음:'음악',미:'미술',영:'영어',자:'자율',동:'동아리',진:'진로'};
+var HOL = { '2026-09-24': '추석 연휴', '2026-09-25': '추석', '2026-10-05': '대체공휴일', '2026-10-09': '한글날', '2026-12-25': '성탄절' };
+var les = [], n = {}, row = 6, days = Object.keys(HOL).map(function(d){ return [d, HOL[d], true]; }).concat([['2026-08-19', '개학식', false], ['2026-10-26', '독도의 날', false]]);
+for (var dt = new Date(2026, 7, 19); dt <= new Date(2026, 11, 30); dt.setDate(dt.getDate() + 1)) {
+  var w = (dt.getDay() + 6) % 7, d = dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()); if (w > 4 || HOL[d]) continue;
+  Array.from(T[w]).forEach(function(s, i){ n[s] = (n[s] || 0) + 1; les.push([row++, 2, NM[s], d, i + 1, s === '과' || s === '영' ? '전담 선생님' : '담임 선생님', '', Math.ceil(n[s] / 10) + '단원', n[s] + '차시', NM[s] + ' ' + n[s] + '번째 수업', String(10 + n[s] * 2), n[s] % 17 === 0 ? '수행평가' : '', false]); });
+}
+['국', '국', '국', '수', '수', '사'].forEach(function(s){ n[s]++; les.push([row++, 2, NM[s], '', 0, '담임 선생님', '', '마무리', n[s] + '차시', NM[s] + ' ' + n[s] + '번째 수업(아직 날짜 없음)', '', '', false]); });
+var hrs = {}; Object.keys(n).forEach(function(s){ hrs[s] = n[s]; });
+window.DEMO_STATE = { demo: true, connected: true, name: '예시 자료 (지어낸 6학년 2학기)', url: 'https://docs.google.com/spreadsheets/', cols: { 과목: 'C', 날짜: 'H', 교시: 'I', 평가: 'N' }, tabs: { 진도표: true, 계기교육: true }, lessons: les, baseHours: { sem: 2, map: hrs }, days: days, cfg: {}, base: {} };
+})();
+</script>
