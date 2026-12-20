@@ -1,0 +1,139 @@
+<script>
+// 배치 계산(화면과 무관한 순수 함수). node 테스트: /tests 없이 engine만 떼어 실행 가능.
+var SUBJ = ['국','사','도','수','과','실','체','음','미','영','통','자','동','진'];
+var SNAME = {국:'국어',사:'사회',도:'도덕',수:'수학',과:'과학',실:'실과',체:'체육',음:'음악',미:'미술',영:'영어',통:'통합',자:'자율·자치',동:'동아리',진:'진로'};
+var DOW = ['월','화','수','목','금'];
+function pad2(n){ return (n < 10 ? '0' : '') + n; }
+function ymd(dt){ return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()); }
+function toDate(s){ var a = s.split('-'); return new Date(+a[0], +a[1] - 1, +a[2]); }
+function addDays(s, n){ var d = toDate(s); d.setDate(d.getDate() + n); return ymd(d); }
+function dowOf(s){ return (toDate(s).getDay() + 6) % 7; } // 월=0 … 일=6
+function mondayOf(s){ return addDays(s, -dowOf(s)); }
+function keyOf(d, p){ return d + '|' + p; }
+// 칸 값: 과목 글자 하나, 전담 칸은 뒤에 '전'이 붙는다('체전'). 차시는 자기와 같은 값의 칸에만 놓인다.
+function sv(l){ return l.s + (l.spec ? '전' : ''); }
+function gname(g){ return g ? SNAME[g.charAt(0)] + (g.length > 1 ? '(전)' : '') : ''; }
+
+// 그 날 그 교시에 수업을 못 하는 까닭(없으면 '')
+function blockName(st, d, p){
+  if (st.hol[d]) return st.hol[d];
+  var ev = st.cfg.events || [];
+  for (var i = 0; i < ev.length; i++) if (ev[i].d === d && (ev[i].pers === 'all' || ev[i].pers.indexOf(p) >= 0)) return ev[i].n;
+  return '';
+}
+// 학기의 모든 칸(날짜순, 교시순)
+function slotsOf(st, sem){
+  st._slots = st._slots || {};
+  if (st._slots[sem]) return st._slots[sem];
+  var t = st.cfg.terms[sem], out = [];
+  if (t && t.s && t.e) for (var d = t.s; d <= t.e; d = addDays(d, 1)) {
+    var w = dowOf(d); if (w > 4) continue;
+    for (var p = 1; p <= st.cfg.perDay[w]; p++) if (!blockName(st, d, p)) out.push({ d: d, p: p, k: keyOf(d, p) });
+  }
+  return (st._slots[sem] = out);
+}
+function clearSlots(st){ st._slots = {}; }
+
+// 서버에서 받은 자료로 상태 만들기
+function initState(st){
+  st.ord = {}; st.G = {};
+  var g = st.cfg.grid || {};
+  Object.keys(g).forEach(function(d){ var p = 0; Array.from(g[d]).forEach(function(ch){ if (ch === '*') { if (st.G[keyOf(d, p)]) st.G[keyOf(d, p)] += '전'; return; } p++; if (ch !== '.') st.G[keyOf(d, p)] = ch; }); }); // 저장 글자: 전담 칸은 과목 글자 뒤에 *
+  var by = {};
+  st.L.forEach(function(l, i){ l.id = i; (by[l.sem + l.s] = by[l.sem + l.s] || []).push(l); if (l.d) st.G[keyOf(l.d, l.p)] = sv(l); });
+  Object.keys(by).forEach(function(k){
+    var placed = by[k].filter(function(l){ return l.d; }).sort(function(a, b){ return a.d < b.d ? -1 : a.d > b.d ? 1 : a.p - b.p || a.id - b.id; });
+    st.ord[k] = placed.concat(by[k].filter(function(l){ return !l.d; })).map(function(l){ return l.id; });
+  });
+  clearSlots(st);
+  return st;
+}
+function encodeGrid(st){
+  var days = {}, max = Math.max.apply(null, st.cfg.perDay);
+  Object.keys(st.G).forEach(function(k){ var a = k.split('|'); (days[a[0]] = days[a[0]] || [])[+a[1] - 1] = st.G[k]; });
+  var out = {};
+  Object.keys(days).sort().forEach(function(d){ var s = ''; for (var i = 0; i < Math.max(max, days[d].length); i++) s += days[d][i] ? days[d][i].charAt(0) + (days[d][i].length > 1 ? '*' : '') : '.'; out[d] = s; });
+  return out;
+}
+
+// 한 과목의 차시를 그 과목 칸에 순서대로 다시 놓는다(담임 차시는 과목 칸, 전담 차시는 전담 칸). 고정·학기 밖 차시는 그대로 두고, 휴업일·행사 칸의 차시는 민다.
+function reflow(st, sem, subj){
+  subj = subj.charAt(0);
+  var ids = st.ord[sem + subj] || [], all = slotsOf(st, sem), taken = {}, t = st.cfg.terms[sem];
+  ids.forEach(function(id){
+    var l = st.L[id], k = l.d ? keyOf(l.d, l.p) : '';
+    var outside = k && (l.d < t.s || l.d > t.e || dowOf(l.d) > 4 || l.p > st.cfg.perDay[dowOf(l.d)]); // 학기·시정표 밖
+    l._fix = k && ((l.pin && !blockName(st, l.d, l.p)) || outside);
+    if (l._fix && k) taken[k] = 1;
+  });
+  [subj, subj + '전'].forEach(function(g){
+    var free = all.filter(function(s){ return st.G[s.k] === g && !taken[s.k]; }), i = 0;
+    ids.forEach(function(id){
+      var l = st.L[id]; if (l._fix || sv(l) !== g) return;
+      var s = free[i++];
+      if (s) { l.d = s.d; l.p = s.p; } else { l.d = ''; l.p = 0; l.pin = false; }
+    });
+  });
+}
+function reflowAll(st, sem){ SUBJ.forEach(function(s){ reflow(st, sem, s); }); }
+function lessonsAt(st, k){ return st.L.filter(function(l){ return l.d && keyOf(l.d, l.p) === k; }); }
+function takeOut(st, l){ var a = st.ord[l.sem + l.s]; a.splice(a.indexOf(l.id), 1); return a; }
+
+// 차시를 같은 과목 칸에 놓고 고정한다. 뒤 차시는 밀린다.
+function moveTo(st, id, d, p){
+  var l = st.L[id], k = keyOf(d, p), a = takeOut(st, l);
+  lessonsAt(st, k).forEach(function(m){ if (m.id !== id) m.pin = false; });
+  var at = a.length;
+  for (var i = 0; i < a.length; i++) { var m = st.L[a[i]]; if (m.d && !m.pin && !m.spec && keyOf(m.d, m.p) >= k) { at = i; break; } if (!m.d) { at = i; break; } }
+  a.splice(at, 0, id);
+  l.d = d; l.p = p; l.pin = true;
+  reflow(st, l.sem, l.s);
+}
+// 목록에서 순서 바꾸기: before 차시 앞으로(없으면 맨 뒤로)
+function reorder(st, id, before){
+  var l = st.L[id], a = takeOut(st, l);
+  l.pin = false;
+  var at = before == null ? -1 : a.indexOf(before);
+  if (at < 0) a.push(id); else a.splice(at, 0, id);
+  reflow(st, l.sem, l.s);
+}
+// 칸의 과목 바꾸기(subj가 ''이면 빈 칸)
+function setCell(st, sem, k, subj){
+  var old = st.G[k] || '';
+  if (old === subj) return;
+  var here = lessonsAt(st, k); here.forEach(function(m){ m.pin = false; });
+  if (subj) st.G[k] = subj; else delete st.G[k];
+  reflowSubj(st, sem, [old, subj].concat(here.map(sv)));
+}
+// 여러 과목을 한 번씩 다시 놓는다. 칸에 앉아 있던 차시의 과목도 넣어, 칸 과목과 다른 차시(시트 날짜가 앱 계산과 다를 때)가 그 칸에 남지 않게 한다.
+function reflowSubj(st, sem, gs){ var done = {}; gs.forEach(function(g){ var s = g && g.charAt(0); if (s && !done[s]) { done[s] = 1; reflow(st, sem, s); } }); }
+// 두 칸의 과목을 맞바꾼다. 차시는 순서대로 다시 놓는다.
+function swapCells(st, sem, k1, k2){
+  var a = st.G[k1] || '', b = st.G[k2] || '';
+  if (k1 === k2 || a === b) return;
+  var here = lessonsAt(st, k1).concat(lessonsAt(st, k2)); here.forEach(function(l){ l.pin = false; });
+  if (b) st.G[k1] = b; else delete st.G[k1];
+  if (a) st.G[k2] = a; else delete st.G[k2];
+  reflowSubj(st, sem, [a, b].concat(here.map(sv)));
+}
+// 과목이 없는 칸을 기본시간표로 채운다. 채운 칸 수를 돌려준다.
+function fillBase(st, sem){
+  var n = 0, base = st.cfg.base || {};
+  slotsOf(st, sem).forEach(function(s){ var b = base[dowOf(s.d) + '-' + s.p]; if (!st.G[s.k] && b) { st.G[s.k] = b; n++; } });
+  if (n) reflowAll(st, sem);
+  return n;
+}
+// 과목별 시수: placed 배치, un 미배치, empty 차시 없는 과목 칸
+function countsOf(st, sem){
+  var c = {}, used = {};
+  SUBJ.forEach(function(s){ c[s] = { placed: 0, un: 0, empty: 0 }; });
+  st.L.forEach(function(l){ if (l.sem !== sem || !c[l.s]) return; if (l.d) { c[l.s].placed++; used[keyOf(l.d, l.p)] = 1; } else c[l.s].un++; });
+  slotsOf(st, sem).forEach(function(s){ var g = st.G[s.k]; if (g && c[g.charAt(0)] && !used[s.k]) c[g.charAt(0)].empty++; });
+  return c;
+}
+function weekNo(st, sem, d){ var t = st.cfg.terms[sem]; if (!t || !t.s) return ''; return Math.round((toDate(mondayOf(d)) - toDate(mondayOf(st.cfg.terms[sem].s))) / 6048e5) + 1; }
+function weeksOf(st, sem){ var t = st.cfg.terms[sem], out = []; if (t && t.s) for (var m = mondayOf(t.s); m <= t.e; m = addDays(m, 7)) out.push(m); return out; }
+function snap(st){ return JSON.stringify({ l: st.L.map(function(l){ return [l.d, l.p, l.pin, l.ev, l.std, l.title]; }), o: st.ord, g: st.G }); }
+function restore(st, s){ var o = JSON.parse(s); o.l.forEach(function(a, i){ var l = st.L[i]; l.d = a[0]; l.p = a[1]; l.pin = a[2]; l.ev = a[3]; l.std = a[4]; l.title = a[5]; }); st.ord = o.o; st.G = o.g; }
+if (typeof module !== 'undefined') module.exports = { SUBJ: SUBJ, sv: sv, gname: gname, initState: initState, reflow: reflow, reflowAll: reflowAll, moveTo: moveTo, reorder: reorder, setCell: setCell, swapCells: swapCells, fillBase: fillBase, countsOf: countsOf, slotsOf: slotsOf, clearSlots: clearSlots, encodeGrid: encodeGrid, weekNo: weekNo, weeksOf: weeksOf, snap: snap, restore: restore, keyOf: keyOf, addDays: addDays, mondayOf: mondayOf, dowOf: dowOf };
+</script>

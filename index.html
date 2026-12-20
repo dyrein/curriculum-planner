@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<base target="_top">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&family=Nanum+Myeongjo:wght@800&display=swap">
+<style>
+body{margin:0;font-family:'Noto Sans KR',sans-serif;font-size:14px;color:#1F2A2E;background:#F4F5F1}
+button,input,select{font-family:inherit;font-size:14px;color:#1D1D1F}
+button{cursor:pointer}
+h1{margin:0;font-family:'Nanum Myeongjo',serif;font-weight:800;font-size:22px}
+h2{margin:0;font-size:16px;font-weight:700}
+a{color:#0066CC;text-decoration:none;cursor:pointer}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:12px 24px;background:#FFF;border-bottom:1px solid #D9DDD6}
+.nav{display:flex;align-items:center;height:44px;padding:0 16px}
+.nav.on{color:#1D1D1F;font-weight:700}
+.seg{display:flex;border:1px solid #E0E0E0;border-radius:8px;overflow:hidden}
+.seg>*{display:flex;align-items:center;height:44px;padding:0 16px;background:#FFF;color:#1D1D1F;border:0}
+.seg>.on{background:#1D1D1F;color:#FFF}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 24px 0}
+.page{padding:16px 24px;display:flex;flex-direction:column;gap:16px}
+.pri{height:44px;padding:0 22px;border:0;background:#0066CC;color:#FFF;border-radius:9999px}
+.pri:disabled{background:#B8C4CE;cursor:default}
+.out{height:36px;padding:0 16px;border:1px solid #0066CC;background:#FFF;color:#0066CC;border-radius:9999px}
+.sec{height:44px;padding:0 18px;border:1px solid #E0E0E0;background:#FAFAFC;border-radius:11px}
+.inp{height:44px;padding:0 10px;border:1px solid #E0E0E0;border-radius:8px;background:#FFF;box-sizing:border-box}
+.chip{height:36px;padding:0 12px;border:1px solid #E0E0E0;border-radius:9999px}
+.chip.on{border:2px solid #0071E3;font-weight:700}
+table.t{border-collapse:separate;border-spacing:0;background:#FFF;border-top:1px solid #9AA39A;border-left:1px solid #9AA39A}
+.t th,.t td{padding:6px 8px;border-right:1px solid #9AA39A;border-bottom:1px solid #9AA39A;text-align:center;font-size:13px}
+.t th{background:#EEF0EB;font-weight:700}
+.t td.l{text-align:left}
+.thick td,.thick th{border-bottom:2px solid #1F2A2E}
+.hrs td,.hrs td input,.t td.num{font-weight:700}
+/* 시간표 화면의 시수 표: 컨테이너 너비를 채우되 1280px보다 커지지 않는다 */
+.hrsw{width:100%;min-width:448px;max-width:1280px}
+.plus{color:#0000FF}.minus{color:#FF0000}
+.hol{background:#CCCCCC;color:#FF0000}
+.muted{color:#4B5A5F;font-size:13px}
+.scroll{overflow:auto}
+.card{border:1px solid #9AA39A;background:#FFF;padding:6px 8px;display:flex;flex-direction:column;gap:2px;cursor:grab}
+.card.fix{cursor:default;background:#F3F4F0}
+.card.now{outline:2px solid #0071E3;outline-offset:-2px}
+.t td.ws{font-size:14px;height:26px;padding:2px 4px;white-space:nowrap;overflow:hidden}
+.t td.wt{font-size:12px;height:44px;padding:4px 6px;text-align:left;vertical-align:top;word-break:keep-all;overflow-wrap:anywhere}
+.t td.wp{font-size:11px;height:18px;padding:1px 4px;color:#4B5A5F}
+.over{outline:2px solid #0071E3;outline-offset:-2px}
+.pin{border:0;background:none;padding:0 2px;font-size:12px;color:inherit}
+.yc{padding:0!important;width:24px;height:26px;font-size:13px!important}
+/* 손가락으로 누르는 기기: 연간 시간표의 칸을 누를 수 있는 크기(44px)로 키운다. 표는 가로로 민다. */
+@media (pointer:coarse){td.yc{min-width:44px;height:44px}td.mo{white-space:nowrap}}
+/* 좁은 화면: 표는 최소 너비를 지키고 가로로 민다. 첫 열은 붙박이. */
+.scroll{-webkit-overflow-scrolling:touch;max-width:100%}
+.scroll .t .stick{position:sticky;left:0;z-index:1}
+.scroll .t td.stick{background:#FFF}
+.split{display:flex;gap:16px;align-items:flex-start}
+.side{width:300px;flex:none;display:flex;flex-direction:column;gap:8px}
+.seg{max-width:100%;overflow-x:auto}
+.seg>*{flex:none;white-space:nowrap}
+/* 주간 화면의 주 이동 단추: 한 줄에서 가운데에 둘 자리가 모자라면 아래 줄 가운데로 */
+/* 저장·학기 줄: 왼쪽 넓게|좁게, 가운데 학기(주간은 주 이동도), 오른쪽 파일 저장 단추. 좁으면 가운데 묶음이 아래 줄 가운데로 */
+.bar>.mid{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:center}
+.bar>.rgt{flex:1;display:flex;justify-content:flex-end;gap:8px}
+@media (max-width:1040px){.bar>.mid{order:3;width:100%}}
+@media (max-width:700px){
+  header{padding:8px 12px;gap:6px 8px}
+  header h1{display:none}
+  header .sheet{display:none}
+  .nav{height:40px;padding:0 8px}
+  .seg>*{height:40px;padding:0 12px}
+  .bar>.rgt{margin-left:auto}
+  .yc+th .sec,th>.sec{padding:0 10px}
+  .bar{padding:8px 12px 0;gap:8px}
+  .bar>.grow{flex:none!important}
+  .bar>.grow:empty{display:none}
+  .page{padding:12px;gap:12px}
+  .split{flex-direction:column}
+  .side{width:100%;order:2}
+  #list{max-height:300px!important}
+  .inp{max-width:100%}
+  .mo,.span,.wseg{display:none}
+  #toast{left:12px;right:12px;transform:none;border-radius:11px;flex-wrap:wrap}
+}
+.wkopt{display:block;width:100%;height:40px;padding:0 12px;border:0;border-bottom:1px solid #EEF0EB;background:#FFF;text-align:left;white-space:nowrap}
+.wkopt.on{background:#1D1D1F;color:#FFF}
+body.narrow .bar,body.narrow .page{max-width:1280px;margin-left:auto;margin-right:auto;box-sizing:border-box}
+.loading{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px}
+.spin{width:36px;height:36px;border:4px solid #D9DDD6;border-top-color:#0066CC;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1D1D1F;color:#FFF;padding:12px 20px;border-radius:11px;display:none;gap:12px;align-items:center;z-index:30}
+#pop{position:fixed;z-index:20;background:#FFF;border:1px solid #9AA39A;padding:12px;width:300px;display:none;flex-direction:column;gap:8px;box-shadow:0 4px 16px rgba(0,0,0,.15)}
+</style>
+</head>
+<body>
+<div id="app"><div class="loading"><h1>교육과정 구성</h1><div class="spin"></div><div class="muted">시트를 읽는 중입니다…</div></div></div>
+<div id="pop"></div>
+<div id="toast" role="status"></div>
+<?!= include('engine'); ?>
+<?!= include('hwpx'); ?>
+<?!= include('app'); ?>
+</body>
+</html>
