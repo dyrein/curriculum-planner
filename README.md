@@ -2,7 +2,7 @@
 
 과목별 진도표를 모두 입력한 후 달력 시간표(주간·연간)에 끌어다 놓아 배치하는 웹 앱입니다. 바꾼 날짜·교시·평가·성취기준은 구글 시트에 자동으로 저장하고, 시간표·진도표·평가 계획을 xlsx와 한글(hwpx) 파일로 내려받습니다.
 
-**데모**: [구글 앱스 스크립트](https://script.google.com/macros/s/AKfycbxe8LtO7UKdu30QYrdZe0BJpN7maT6IIu7O4s3DyDeP-G-LWVRUw9B_siRd9AqQ-A3e7w/exec), [클로드 아티팩트](https://claude.ai/artifact/TRDjewdBCKhyuDcMdK9kQ9)
+**데모**: [구글 앱스 스크립트](https://script.google.com/macros/s/AKfycbxva-zfy0j2TmwQtDAInxaX7Jcxs9l5SCs9fu4dJfTJlEthCot0LXavoZug3laJ2LxM/exec), [클로드 아티팩트](https://claude.ai/artifact/TRDjewdBCKhyuDcMdK9kQ9)
 
 ## 기능
 
