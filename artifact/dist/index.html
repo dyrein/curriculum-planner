@@ -518,7 +518,7 @@ window.DEMO_STATE = { demo: true, connected: true, name: '예시 자료 (지어�
 <script>
 // 화면. 배치 계산은 engine.html, 시트 읽기·쓰기는 Code.gs.
 var DEF_COL = {국:['#D3F9D8','#000000'],사:['#FFDEEB','#000000'],도:['#087F5B','#FFFFFF'],수:['#D0EBFF','#000000'],과:['#1971C2','#FFFFFF'],실:['#0C8599','#FFFFFF'],체:['#FFA8A8','#000000'],음:['#D0BFFF','#000000'],미:['#FFC078','#000000'],영:['#FFF3BF','#000000'],통:['#C0EB75','#000000'],자:['#FFFFFF','#364FC7'],동:['#FFFFFF','#2B8A3E'],진:['#FFFFFF','#862E9C']};
-var EVALS = ['수행평가','수행평가(재)','단원평가','진단평가','기타평가'];
+var EVALS = ['수행평가','수행평가(재)','단원평가','진단평가','총괄평가','기타평가'];
 var S = null, UI = { view: 'week', sem: 1, week: '', subj: '국', tab: 'sheet', open: false, undo: [], busy: false, auto: true, autoMs: 1200, saving: false, saveFail: false, savedAt: '' };
 var $ = function(id){ return document.getElementById(id); };
 function esc(v){ return String(v == null ? '' : v).replace(/[&<>"]/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
